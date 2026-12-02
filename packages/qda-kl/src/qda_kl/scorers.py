@@ -21,7 +21,11 @@ from qda_kl.serve import check_serve_env
 #: KL scorers by config key; records keep the group ``qda_kl.scorers``.
 SCORERS = Registry(
     "scorers",
-    {"topk": "qda_kl.scorers:TopKScorer", "sglang": "qda_kl.sglang:SGLangScorer"},
+    {
+        "topk": "qda_kl.scorers:TopKScorer",
+        "sglang": "qda_kl.sglang:SGLangScorer",
+        "sglang_local": "qda_kl.sglang_local:LocalSGLangScorer",
+    },
     group="qda_kl.scorers",
 )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from collections.abc import Iterator
@@ -19,7 +20,7 @@ from qda_quant.intake.model_ref import parse
 from qda_quant.step import Refused
 
 from qda_kl.engine import VALIDATE_TOL
-from qda_kl.reference import model_identity, output_lock, staged_tokenizer, tokenizer_identity
+from qda_kl.reference import model_identity, output_lock, read_prompts, staged_tokenizer, tokenizer_identity
 from qda_kl.scorers import KLScorer, Outcome
 from qda_kl.store import Reference, ReferenceWriter
 from qda_kl.tally import Reading, SeqSum, reading
@@ -184,7 +185,9 @@ def _metadata(checkpoint: str) -> tuple[Path, int]:
     return snapshot, vocab
 
 
-def build_reference(endpoint: Endpoint, model: str, corpus: Path, out: Path, k: int) -> None:
+def build_reference(
+    endpoint: Endpoint, model: str, corpus: Path, out: Path, k: int, *, prompts: Path | None = None
+) -> None:
     """Build a standard QDA reference from frozen prompt and continuation IDs."""
     with output_lock(out), staged_tokenizer(out) as stage:
         if os.path.lexists(out):
@@ -198,6 +201,14 @@ def build_reference(endpoint: Endpoint, model: str, corpus: Path, out: Path, k: 
         if not tokenizer["dir"]:
             raise Refused(f"{snapshot}: cannot save the reference tokenizer")
         stops = declared_stops(snapshot)
+        provenance = {}
+        prompt_ids = None
+        if prompts is not None:
+            prompt_ids = {p.id for p in read_prompts(prompts)}
+            provenance = {
+                "prompts": str(prompts.resolve()),
+                "prompts_sha256": hashlib.sha256(prompts.read_bytes()).hexdigest(),
+            }
         writer = ReferenceWriter(
             out,
             k,
@@ -211,6 +222,7 @@ def build_reference(endpoint: Endpoint, model: str, corpus: Path, out: Path, k: 
                 **identity,
             },
             build={
+                **provenance,
                 "frozen_tokens": str(corpus),
                 "sampling": {"stop_token_ids": [stops] if isinstance(stops, int) else stops or []},
             },
@@ -221,6 +233,9 @@ def build_reference(endpoint: Endpoint, model: str, corpus: Path, out: Path, k: 
                 if not line.strip():
                     continue
                 row = FrozenRow.model_validate_json(line)
+                prompt_id = row.id.rsplit("#", 1)[0] if row.kind == "answer" else row.id
+                if prompt_ids is not None and prompt_id not in prompt_ids:
+                    raise Refused(f"frozen sequence {row.id} has no source prompt in {prompts}")
                 parts = [anchor_topk(lp, k) for _, lp in endpoint.blocks(row.tokens, row.start, vocab)]
                 top = TopK(*(torch.cat(arrays) for arrays in zip(*parts, strict=True)))
                 writer.add(
@@ -297,6 +312,7 @@ def ref_command(argv: list[str]) -> int:
     parser.add_argument(
         "--tokens", required=True, type=Path, help="frozen token sequences, one JSON object per line"
     )
+    parser.add_argument("--prompts", type=Path, help="source prompt JSONL for judge calibration filtering")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--served-model-name", help="endpoint alias when it differs from --model")
     parser.add_argument("--api-key-env", help="name of the environment variable holding the endpoint key")
@@ -312,7 +328,7 @@ def ref_command(argv: list[str]) -> int:
             positions_per_request=args.positions_per_request,
             ids_per_request=args.ids_per_request,
         )
-        build_reference(ep, args.model, args.tokens, args.out, args.top_k)
+        build_reference(ep, args.model, args.tokens, args.out, args.top_k, prompts=args.prompts)
     except (ValueError, OSError) as why:
         return refuse(str(why))
     print(json.dumps({"out": str(args.out)}))

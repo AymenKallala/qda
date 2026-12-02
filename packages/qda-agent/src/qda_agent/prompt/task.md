@@ -24,8 +24,7 @@ that only appears when the model writes on its own: answer format, length, when 
 prompt asks.
 
 ## Long generations
-`gencheck DIR [--max-tokens N] [--per-domain K]` writes long answers with a checkpoint and the original model and
-counts, per domain, the answers cut at N tokens, the answers ending in a repetition loop and the mean answer
+${long_generation_check}, per domain, the answers cut at N tokens, the answers ending in a repetition loop and the mean answer
 length. The evaluation generates up to ${eval_max_tokens} tokens; a check with a smaller N is faster and misses
 loops that appear only in long answers.
 

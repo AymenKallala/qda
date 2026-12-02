@@ -99,7 +99,7 @@ class Run:
         model: The original model (a path or a hub id).
         format: The format the search quantizes to (`format`), for a page that names one.
         baselines: The baseline checkpoints, in fallback order (host paths).
-        engine: The serving engine the checkpoints are made for (`judge.engine`): `vllm` or `llama.cpp`.
+        engine: The serving engine the checkpoints are made for (`judge.engine`): `vllm`, `sglang` or `llama.cpp`.
             A component whose tool belongs to one engine's contract reads it here.
         commands: The commands this run's toolset installs (`Toolset.commands`), or None when the caller did
             not give a toolset (a direct `sections()` call): a section that names another component's command
@@ -289,6 +289,9 @@ class Gencheck(Component):
         "  when it was asked and finished);\n"
     )
 
+    def offers(self, run: Run) -> bool:
+        return run.engine != "sglang"
+
 
 class Qsched(Component):
     """The run's GPU queue for any other job: `qsched add`, `list`, `log`, `cancel` and their read-only views."""
@@ -449,7 +452,7 @@ class Probe(Component):
 
     def offers(self, run: Run) -> bool:
         """It prices bits per quantized weight, the vLLM budget's rule."""
-        return run.engine != "llama.cpp"
+        return run.engine == "vllm"
 
 
 # ---------------------------------------------------------------------------------------------- inputs of the jobs
@@ -520,18 +523,18 @@ def _size(n: int) -> str:
 
 
 class Serve(Component):
-    """A vLLM virtualenv on the jobs' `PATH`, so the agent can serve and sample its own checkpoints.
+    """A serving virtualenv on the jobs' `PATH`, so the agent can serve and sample its own checkpoints.
 
     Attributes:
-        python: The vLLM virtualenv's interpreter; the venv is bound read-only into every job and its `bin/`
-            comes after the toolset's on `PATH` (`vllm` and the venv's other programs). Unset: the judge's
+        python: The serving virtualenv's interpreter; the venv is bound read-only into every job and its `bin/`
+            comes after the toolset's on `PATH`. Unset: the judge's
             `serve_python` (`RunConfig`), else nothing is added.
     """
 
     name: Literal["serve"] = "serve"
     python: Path | None = None
 
-    def section(self, run: Run) -> str:  # noqa: ARG002
+    def section(self, run: Run | None) -> str:
         """The serving line (none without `python`).
 
         The interpreter is named by the job environment's variable, not by its host path: TASK.md carries no
@@ -539,13 +542,15 @@ class Serve(Component):
         """
         if self.python is None:
             return ""
+        if run is not None and run.engine == "sglang":
+            return "- `$QDA_SGLANG_PYTHON` is the SGLang serving interpreter for your GPU jobs.\n"
         return (
             "- your GPU jobs can serve a checkpoint with vLLM: `vllm` is on their `PATH`, and\n"
             "  `$QDA_VLLM_PYTHON` is the interpreter with vLLM installed (use it for your own long "
             "generations);\n"
         )
 
-    def env(self, run: Run) -> dict[str, str]:  # noqa: ARG002
+    def env(self, run: Run | None) -> dict[str, str]:
         """`QDA_VLLM_PYTHON` (the interpreter TASK.md names, without printing its host path) and the engine env.
 
         `qda_kl.serve.NO_JIT_ENV` is read here, not restated: the judge's own engines already start with it, and
@@ -557,6 +562,9 @@ class Serve(Component):
         (`isolation.bwrap`), so its caches live and die with the job. Machete is off in the agent's engines as in
         every other (`qda_quant.output.vllm_env.disabled_kernels`).
         """
+        if run is not None and run.engine == "sglang":
+            engine = cache_env()
+            return {**engine, "QDA_SGLANG_PYTHON": str(self.python)} if self.python is not None else engine
         engine = cache_env(disabled_kernels(NO_JIT_ENV))
         return {**engine, "QDA_VLLM_PYTHON": str(self.python)} if self.python is not None else engine
 

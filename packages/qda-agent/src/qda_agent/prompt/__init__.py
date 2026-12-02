@@ -269,7 +269,13 @@ def task_statement(
             if gguf and engine_floor is not None
             else ""
         ),
-        serving_engine="stock llama.cpp" if gguf else "stock vLLM",
+        serving_engine={"llama.cpp": "stock llama.cpp", "sglang": "SGLang", "vllm": "stock vLLM"}[engine],
+        long_generation_check=(
+            "`gencheck DIR [--max-tokens N] [--per-domain K]` writes long answers with a checkpoint and "
+            "the original model and\ncounts"
+            if "gencheck" in have
+            else "For a manual check, choose an answer cap N and count"
+        ),
         gguf_build_line=_gguf_build_line(format_menu) if gguf else "",
         head_line=_head_line(head, gguf=gguf, lease=head_lease),
         group_line="" if gguf else _group_line(format_menu),

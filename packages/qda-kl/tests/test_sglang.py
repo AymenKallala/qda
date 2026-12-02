@@ -93,6 +93,8 @@ def test_reference_and_score_against_dense_logits(endpoint, tmp_path):
     PreTrainedTokenizerFast(tokenizer_object=tok, unk_token="0").save_pretrained(snapshot)
     corpus, ref, out = tmp_path / "tokens.jsonl", tmp_path / "ref", tmp_path / "out"
     corpus.write_text(json.dumps({"id": "a", "tokens": TOKENS, "start": 2, "kind": "answer"}) + "\n")
+    prompts = tmp_path / "prompts.jsonl"
+    prompts.write_text(json.dumps({"id": "a", "prompt": "1 4"}) + "\n")
     assert (
         cli.main(
             [
@@ -106,6 +108,8 @@ def test_reference_and_score_against_dense_logits(endpoint, tmp_path):
                 url,
                 "--tokens",
                 str(corpus),
+                "--prompts",
+                str(prompts),
                 "--out",
                 str(ref),
                 "--top-k",
@@ -119,6 +123,7 @@ def test_reference_and_score_against_dense_logits(endpoint, tmp_path):
         == 0
     )
     r = Reference(ref, verify=True)
+    assert r.manifest.build["prompts"] == str(prompts)
     anchor = r.topk(r.sequences[0])
     assert np.isfinite(anchor.log_rest.numpy()).all()
     state["model"] = "candidate"
@@ -210,3 +215,44 @@ def test_live_logits_against_transformers():
     actual = torch.cat(blocks)
     print(f"live max |log p - HF| = {(actual - expected).abs().max().item():.6g}")
     torch.testing.assert_close(actual, expected, atol=0.02, rtol=0)
+
+
+def test_local_server_receives_the_frozen_checkpoint_and_stops_on_failure(tmp_path, monkeypatch):
+    import os
+    import sys
+
+    from qda_kl.sglang_local import serving
+
+    script = tmp_path / "server.py"
+    script.write_text(
+        """\
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+args = dict(zip(sys.argv[1::2], sys.argv[2::2], strict=True))
+identity = {
+    "served_model_name": args["--served-model-name"],
+    "model_path": args["--model-path"],
+    "weight_version": args["--tp-size"],
+}
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(identity).encode())
+
+Path(__file__).with_suffix(".pid").write_text(str(os.getpid()))
+HTTPServer((args["--host"], int(args["--port"])), Handler).serve_forever()
+"""
+    )
+    monkeypatch.setenv("QDA_JUDGE_SGLANG_COMMAND", json.dumps([sys.executable, str(script)]))
+    with pytest.raises(ValueError, match="interrupted reading"), serving(tmp_path, 2) as scorer:
+        identity = scorer.identity(str(tmp_path))
+        assert (identity["model_path"], identity["weight_version"]) == (str(tmp_path), "2")
+        raise ValueError("interrupted reading")
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(script.with_suffix(".pid").read_text()), 0)

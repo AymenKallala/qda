@@ -371,3 +371,35 @@ def test_task_md_states_the_engine_floor_and_its_meaning():
     assert f"Engine floor: the BF16 GGUF, decoded and scored like every candidate, has KL {FLOOR!r}" in text
     assert "Candidate KL includes this floor" in text
     assert "Engine floor" not in task_statement(**{**args, "fmt": "w4a16-sym-g128", "format_menu": ["w4a16"]})
+
+
+def test_sglang_reading_uses_the_normal_judge_command_and_frozen_path(tmp_path):
+    from qda_agent.judge.config import JudgeSettings
+    from qda_agent.judge.jobs import _scorer_layout, job_config
+
+    cfg = JudgeSettings(engine="sglang", kl_layout={"tp": 2}, kl_ref=tmp_path / "reference")
+    assert cfg.kl_cmd == JudgeSettings().kl_cmd
+    assert cfg.kl_moe_args == []
+    assert "{tools}/sglang_check.py" in cfg.check_cmd
+    host = SimpleNamespace(cfg=cfg, jdir=tmp_path / "judge")
+    entry = Entry(
+        id="k1", kind="scored", src="submission", dir=tmp_path / "frozen", digest="sha", submitted=0
+    )
+    path = job_config(host, entry, tmp_path / "score")
+    config = json.loads(path.read_text())
+    assert config == {
+        "checkpoint": str(entry.dir),
+        "reference": str(tmp_path / "reference"),
+        "out": str(tmp_path / "score"),
+        "scorer": {"sglang_local": {"tp": 2}},
+    }
+    assert _scorer_layout(path, [], "sglang") == (2, {})
+    with pytest.raises(ValueError, match="sglang_local"):
+        _scorer_layout(path, ["--set", "scorer={topk: {tp: 2}}"], "sglang")
+
+
+def test_sglang_judge_offers_only_implemented_checks(tmp_path):
+    settings = dict(engine="sglang", contamination="none", kl_ref=tmp_path / "ref")
+    assert "gencheck" not in JudgeConfig(**settings).commands
+    with pytest.raises(ValueError, match="gencheck command does not yet support SGLang"):
+        JudgeConfig(**settings, commands=["gencheck"])

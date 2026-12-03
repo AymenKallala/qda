@@ -23,6 +23,7 @@ from ..sched import Clock, Refused, SchedConfig, Scheduler, State, SystemClock, 
 from ..sched.backend import Backend
 from ..settings import load_object
 from . import build_receipt, gguf_template, startup
+from .archive import HandinArchive
 from .checks import (
     CheckpointError,
     anchor_problem,
@@ -120,6 +121,7 @@ class JudgeHost:
             (self.jdir / "builds").mkdir(mode=0o700)
         self.index: Path | None = None  # the builds' calibration filter, from `judge.kl_ref` (hashes only)
         self._install_index(self.start_checks.index)
+        self.archive = HandinArchive(judge.gcs_archive, self.jdir / "archives") if judge.gcs_archive else None
         self.entries: list[Entry] = []
         self.baseline_readings: list[Entry] = []
         #: Sealed tree digests whose KL reading was refused (`judge.max_kl`): no entry of that file set may win.
@@ -588,6 +590,8 @@ class JudgeHost:
         with self.lock:
             self.sched.stop_all()
             self.temps.close()
+        if self.archive is not None:
+            self.archive.close()
 
     def _loop(self) -> None:
         """Tick until `stop`, logging a failed pass (a full disk, a bug) and going on.
@@ -672,6 +676,8 @@ class JudgeHost:
         if e.valid is not None and e.ended is None:
             e.ended = self.clock.now()
         self.log(e)
+        if self.archive is not None and e.kind == "handin" and e.valid and e.eligible:
+            self.archive.submit(e)
 
     def log(self, e: Entry) -> None:
         """Append `e` as it is now to `judge/ledger.jsonl`."""

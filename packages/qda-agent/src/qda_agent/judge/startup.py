@@ -221,6 +221,11 @@ def _qda(start: Start) -> None:
     qda_resolution(start.judge, start.sched, run_dir=start.run_dir, jdir=start.jdir, workdir=start.work)
 
 
+def _archive(start: Start) -> None:
+    if start.judge.gcs_archive is not None and shutil.which("gcloud") is None:
+        raise ValueError("judge.gcs_archive requires gcloud on the judge host's PATH")
+
+
 def _space(start: Start) -> None:
     # without a cap it is the free-space floor alone (no estimate to check)
     custody.check_space(start.judge.custody_dir or start.run_dir, start.judge, len(start.sched.cards))
@@ -256,6 +261,7 @@ STATIC_GUARDS: tuple[Guard[Start], ...] = (
     Guard("evaluator tree", _START, _refused(_evaluator), _HOST),
     Guard("prompt file", _START, _refused(_prompts), _HOST, applies=_no_prompts),
     Guard("judge qda", _START, _refused(_qda, "fix judge.qda_cmd / judge.qda_env"), _HOST),
+    Guard("GCS archive", _START, _refused(_archive), _HOST),
     Guard("disk space", _START, _refused(_space), _HOST),
 )
 

@@ -490,6 +490,8 @@ class JudgeSettings(Strict):
     candidate0_smoke: bool = True
     reading_smoke: bool = True
     custody_dir: Path | None = None
+    #: Optional gs://bucket[/prefix] for accepted frozen hand-ins.
+    gcs_archive: str | None = None
     max_run_bytes: int | None = Field(default=None, gt=0)
     min_free_bytes: int = Field(default=MIN_FREE_BYTES, ge=0)
     #: Separate cap for run_dir/workdir (jobs, records and durable export included). None: only the total
@@ -581,6 +583,18 @@ class JudgeSettings(Strict):
         if isinstance(data, dict) and data.get("engine") == "llama.cpp" and data.get("format_menu") is None:
             return {**data, "format_menu": list(GGUF_MENU)}
         return data
+
+    @field_validator("gcs_archive")
+    @classmethod
+    def _gcs_prefix(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        prefix = value.rstrip("/")
+        if not re.fullmatch(r"gs://[a-z0-9][a-z0-9._-]*(?:/[^/\\*?\[\]#\x00-\x1f\x7f]+)*", prefix) or any(
+            part in (".", "..") for part in prefix.removeprefix("gs://").split("/")
+        ):
+            raise ValueError("gcs_archive must be a literal gs://bucket[/prefix] destination")
+        return prefix
 
     @field_validator("engine_floor")
     @classmethod

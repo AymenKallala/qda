@@ -18,6 +18,29 @@ overrides one key; the value is YAML. Write a `--set` path relative to the direc
 two lines above write `./runs/q8b-w4a16`), a path in the config file relative to the file's directory. `run` exits 0 at the deadline ([other statuses](troubleshooting.md#exit-status));
 during the close, Ctrl-C waits for pending readings and three Ctrl-C abandon them.
 
+## Source model
+
+The top-level `model` accepts a local Hugging Face model directory, a Hub model ID, or a GCS prefix
+containing a Hugging Face checkpoint. For example, use the same GCS source as the judge's anchor:
+
+```yaml
+model: &original gs://my-models/qwen/checkpoint-42
+judge:
+  anchor: *original
+```
+
+The search host needs `gcloud` and permission to list and read the source objects. When it loads the YAML,
+QDA stages the model under `$QDA_CACHE/gcs-models` (by default `~/.cache/qda/gcs-models`) and makes that
+directory readable by the build jobs. Set `QDA_CACHE` to a volume with room for the source weights.
+Each snapshot pins the generation of every object. An unchanged prefix reuses the local files. A changed
+generation gets a separate directory. The snapshot's `source.json` records the URI and object generations.
+The resolved search YAML uses the staged path.
+
+`qda-agent prepare --model gs://my-models/qwen/checkpoint-42 --out work/qwen` uses the same cache.
+With `--dry-run`, prepare lists the objects and prints the plan without downloading the model.
+Point `model` at the directory containing `config.json` and the weights. For an archived hand-in this is
+the `checkpoint/` prefix beside its `COMPLETE.json`.
+
 ## A config by hand
 
 Copy the commented default `packages/qda-agent/configs/search.yaml` and fill in your paths:

@@ -138,9 +138,13 @@ def _resolve_paths(raw: dict[str, Any], base: Path, local: set[str] | None = Non
     """
     for key in PATHS:
         resolve = _python if key.endswith("python") else _spelling if key == "sandbox.hide.*" else _absolute
+        if key in ("judge.anchor", "scheduler.readable.*"):
+            resolve = _model_input
         _resolve(raw, key.split("."), base, resolve)
     for key in ("model", "calib"):
         if local is not None and key not in local:
+            continue
+        if key == "model" and str(raw.get(key, "")).startswith("gs://"):
             continue
         if isinstance(raw.get(key), (str, Path)) and (base / Path(raw[key]).expanduser()).exists():
             raw[key] = _absolute(base, raw[key])  # a local source; leave hub/dataset names alone
@@ -228,6 +232,10 @@ def _resolve(node: Any, parts: list[str], base: Path, resolve: Callable[[Path, s
 def _absolute(base: Path, value: str) -> str:
     """Canonicalize a configured path, including existing parents of a future output directory."""
     return str((base / Path(value).expanduser()).resolve())
+
+
+def _model_input(base: Path, value: str) -> str:
+    return value if value.startswith("gs://") else _absolute(base, value)
 
 
 def _spelling(base: Path, value: str) -> str:

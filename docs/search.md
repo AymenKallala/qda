@@ -30,7 +30,7 @@ qda eval work/q8b/run
   the engine starts: wait for it.
 - Before `prepare`, add `--dry-run`: it prints the steps and the disk they need. After an interruption, rerun
   `prepare`: it skips every step whose output is complete.
-- `--model` takes a Hub id or a local directory ([your model](quantize.md)). Pin a Hub id to a commit
+- `--model` takes a Hub id, a local directory, or a `gs://` checkpoint prefix ([your model](quantize.md)). Pin a Hub id to a commit
   (`Qwen/Qwen3-8B@<commit>`); without one, `prepare` downloads `main`.
 - `--format` is `w4a16` (default), `w3a16`, `w4a8`, `w4a4` or `gguf-q4km` ([GGUF setup](formats.md#gguf-for-llamacpp)).
 - For a domain model, add `--calib FILE`: candidate 0 and the search calibrate on that JSONL as is.

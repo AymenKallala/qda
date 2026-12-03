@@ -21,6 +21,7 @@ from qda_quant.gguf.llama_cpp import PINNED, commit_of
 from qda_quant.output.vllm_env import DEFAULT_TP, cache_env, disabled_kernels
 from qda_quant.target import GGUF_MENU
 
+from qda_agent import gcs
 from qda_agent.commands import NAMES
 from qda_agent.settings import Plugin, Strict, pick
 
@@ -587,14 +588,7 @@ class JudgeSettings(Strict):
     @field_validator("gcs_archive")
     @classmethod
     def _gcs_prefix(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        prefix = value.rstrip("/")
-        if not re.fullmatch(r"gs://[a-z0-9][a-z0-9._-]*(?:/[^/\\*?\[\]#\x00-\x1f\x7f]+)*", prefix) or any(
-            part in (".", "..") for part in prefix.removeprefix("gs://").split("/")
-        ):
-            raise ValueError("gcs_archive must be a literal gs://bucket[/prefix] destination")
-        return prefix
+        return gcs.prefix(value) if value is not None else None
 
     @field_validator("engine_floor")
     @classmethod

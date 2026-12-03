@@ -49,6 +49,7 @@ from qda_quant.gguf.allocate import one_allocation
 from qda_quant.step import Refused
 
 from qda_agent import budget_source, cand0, configfile, group_size, summary
+from qda_agent.gcs import ModelSnapshot
 from qda_agent.host import serve_line
 from qda_agent.judge.config import JudgeSettings
 from qda_agent.judge.custody import free_floor, space_problem
@@ -285,6 +286,10 @@ class Prepare:
             self.agent = pick(BACKENDS, self._backend_value())
         except ValueError as e:
             raise Refusal(f"--backend {self.backend!r}: {e}") from None
+        try:
+            self.gcs = ModelSnapshot.inspect(self.model) if self.model.startswith("gs://") else None
+        except (OSError, ValueError) as e:
+            raise Refusal(f"--model {self.model}: {e}") from e
         local = Path(self.model).expanduser()
         self.local = local.resolve() if local.exists() else None
         self.repo, _, self.revision = self.model.partition("@")
@@ -416,7 +421,7 @@ class Prepare:
             if (self.model_dir / "config.json").is_file():
                 modules = group_size.local_widths(self.model_dir)
                 source = f"{self.model_dir.name}: config.json + safetensors headers"
-            elif self.local is None:
+            elif self.local is None and self.gcs is None:
                 modules = group_size.hub_widths(self.repo, self.revision or None)
                 source = f"{self.repo}@{self.revision or 'main'}: Hub safetensors metadata"
         # offline or not a Hub repo (`IntakeRefused`, a ValueError), no config.json or safetensors, a Hub HTTP
@@ -484,6 +489,8 @@ class Prepare:
         The reference and candidate 0 record the identity they were built from, so a later prepare into the
         same DIR with another model refuses to reuse them instead of mixing two models.
         """
+        if self.gcs:
+            return f"{self.gcs.uri} snapshot {self.model_dir.parent.name}"
         if self.local is not None:
             from qda_agent.workspace import tree_sha256
 
@@ -506,7 +513,7 @@ class Prepare:
     @property
     def model_dir(self) -> Path:
         """The original model's directory: the local one, or the download."""
-        return self.local or self.out / "model"
+        return self.gcs.directory if self.gcs else self.local or self.out / "model"
 
     corpus = property(lambda self: self.out / "data" / "corpus.jsonl")
     eval_split = property(lambda self: self.out / "data" / "corpus.eval.jsonl")
@@ -697,6 +704,25 @@ def _remember_source(p: Prepare, revision: str) -> None:
 
 
 def _model_step(p: Prepare) -> Step:
+    if snapshot := p.gcs:
+
+        def download() -> None:
+            try:
+                snapshot.stage()
+            except (OSError, ValueError) as e:
+                raise Refusal(f"--model {snapshot.uri}: {e}") from e
+            p.resolve_format(save=True)
+
+        return Step(
+            "model",
+            snapshot.directory,
+            lambda: [
+                ["gcloud", "storage", "cp", src, str(dst)] for src, dst in snapshot.copies(snapshot.directory)
+            ],
+            lambda: f"cached GCS model {snapshot.uri}" if snapshot.directory.is_dir() else None,
+            download,
+        )
+
     def commands() -> list[list[str]]:
         if p.local:
             return []
@@ -2074,6 +2100,8 @@ def plan(p: Prepare, steps: tuple[str, ...] = STEPS) -> list[Step]:
 def _model_bytes(p: Prepare) -> int | None:
     if p.model_dir.is_dir():
         return sum(f.stat().st_size for f in p.model_dir.glob("*.safetensors")) or None
+    if p.gcs:
+        return p.gcs.weight_bytes or None
     try:
         from huggingface_hub import HfApi
 
@@ -2089,7 +2117,11 @@ def disk_estimate(p: Prepare) -> list[tuple[str, int | None]]:
 
     model = _model_bytes(p)
     rows = min(SEARCH, sum(n - held for *_, n, held in DOMAINS))
-    out: list[tuple[str, int | None]] = [] if p.local else [("model download", model)]  # a local one stays
+    out: list[tuple[str, int | None]] = (
+        []
+        if p.local or (p.gcs and p.model_dir.is_dir())
+        else [("model download", p.gcs.total_bytes if p.gcs else model)]
+    )  # a local one stays
     out.append(("reference (at most: 2 answers x 8192 tokens x top-128)", rows * 2 * 8192 * 128 * 8))
     holdout_rows = sum(held for *_, _n, held in DOMAINS)
     out.append(
@@ -2224,7 +2256,11 @@ def add_parser(sub: Any) -> Any:
     import argparse
 
     p = sub.add_parser("prepare", help="make every input of one search and its run config")
-    p.add_argument("--model", required=True, help="a Hub id (REPO[@REVISION]) or a local model directory")
+    p.add_argument(
+        "--model",
+        required=True,
+        help="a Hub id (REPO[@REVISION]), a local model directory, or a gs:// model prefix",
+    )
     p.add_argument("--out", required=True, type=Path, help="the directory every output goes into")
     p.add_argument(
         "--format",

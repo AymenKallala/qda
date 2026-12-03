@@ -62,6 +62,7 @@ from qda_agent.agents import BACKENDS, AgentConfig
 from qda_agent.components import Run
 from qda_agent.configfile import ConfigError
 from qda_agent.configfile import load as load_config
+from qda_agent.gcs import stage_model
 from qda_agent.judge.config import JudgeSettings
 from qda_agent.judge.contamination import CHECKS
 from qda_agent.judge.final_rules import FINAL_RULES
@@ -351,6 +352,11 @@ class RunConfig(Strict):
     #: The workspace manifest `prepare` wrote (`qda_agent.workspace`), while this config object lives. Not a
     #: field: it is derived, never configured or recorded in `resolved.yaml`.
     _manifest: Any = PrivateAttr(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _stage_model(cls, raw: Any) -> Any:
+        return stage_model(raw)
 
     @model_validator(mode="after")
     def _row_format_menu(self) -> RunConfig:

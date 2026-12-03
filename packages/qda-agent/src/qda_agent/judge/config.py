@@ -491,7 +491,7 @@ class JudgeSettings(Strict):
     reading_smoke: bool = True
     custody_dir: Path | None = None
     #: Optional gs://bucket[/prefix] for accepted frozen hand-ins.
-    gcs_archive: str | None = None
+    gcs_archive: str | None = Field(default=None, exclude_if=lambda value: value is None)
     max_run_bytes: int | None = Field(default=None, gt=0)
     min_free_bytes: int = Field(default=MIN_FREE_BYTES, ge=0)
     #: Separate cap for run_dir/workdir (jobs, records and durable export included). None: only the total

@@ -100,6 +100,28 @@ def test_the_v01_toolset_is_a_component_list_diff(tmp_path):
     assert full.toolset.subcommands(full.run) == {"qda": ["build", "plan", "fisher"]}
 
 
+def test_sglang_search_resolves_the_judges_commands_and_serving_interpreter(tmp_path):
+    from qda_agent.judge import JudgeConfig
+
+    reference = tmp_path / "ref"
+    reference.mkdir()
+    (reference / "manifest.json").write_text(json.dumps({"model": {"source": "original"}}))
+    cfg = RunConfig(
+        model="original",
+        format="w4a16",
+        budget_gpu_hours=1,
+        cards=[0],
+        run_dir=tmp_path / "run",
+        contamination="none",
+        judge={"engine": "sglang", "kl_ref": reference, "serve_python": Path(sys.executable)},
+    )
+    judge = JudgeConfig(**cfg.judge_config())
+    assert {"kl", "bpw", "handin"} <= set(judge.commands)
+    assert "gencheck" not in judge.commands
+    assert judge.agent_qda_env["QDA_SGLANG_PYTHON"] == sys.executable
+    assert "QDA_VLLM_PYTHON" not in judge.agent_qda_env
+
+
 def test_bpw_is_offered_on_vllm_only(tmp_path):
     """The judge's bits-per-weight rule is the vLLM budget's; a llama.cpp search states .gguf weight bytes."""
     toolset = Qda()

@@ -587,7 +587,7 @@ def check_budget(cfg: RunConfig) -> None:
         StartRefused: candidate 0 is over the budget, or the anchor cannot be priced.
     """
     judge = cfg.judge
-    if judge.budget_bpw is None or judge.engine != "vllm" or judge.anchor is None or not cfg.baselines:
+    if judge.budget_bpw is None or judge.engine == "llama.cpp" or judge.anchor is None or not cfg.baselines:
         return
     from qda_agent.judge.checks.budget import bpw_problem, denominator, head_weights
     from qda_agent.judge.checks.tensors import CheckpointError

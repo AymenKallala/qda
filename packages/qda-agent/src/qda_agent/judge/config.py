@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -207,7 +208,7 @@ class JudgeSettings(Strict):
             `{"ok": bool, "reason": str}`. The default `judge/tools/gguf_check.py` starts the pinned server,
             strict-checks its load through `judge.llamacpp` (its `gguf-py` checkout and bridge), and
             completes once.
-        serve_python: The interpreter of the serving venv (vLLM + qda_kl's dependencies); None: the host's.
+        serve_python: The interpreter of the serving venv (the serving engine and qda-kl); None: the host's.
         job_env: Extra environment of the judge's jobs (e.g. `PATH`, `CUDA_HOME` of the serving venv). A
             `PYTHONPATH` here comes after the evaluator copy (`job_environ`), e.g. qda-quant's sources for a
             serving venv without qda-quant (`qda-kl score CONFIG.yaml` imports `qda_quant.output.record`).
@@ -347,8 +348,12 @@ class JudgeSettings(Strict):
             (`checks.budget.HEAD_LEASE`: bf16, w8a16 or w4a16 beside a W4A16 or W3A16 body, bf16 or w8a16
             beside W4A8, bf16 or FP8 beside W4A4), it is charged 16 bits a weight, and the bits it saves are lent to the body under
             `budget_bpw`. A vLLM search with `budget_bpw` and the 16-bit `head` rule only.
+        sglang_server_cmd: Trusted foreground SGLang launcher and optional arguments. Defaults to
+            the serving interpreter running `-m sglang.launch_server`. The judge supplies the model,
+            alias, loopback address, port and tensor parallel size for each job.
         engine: The serving engine a search's checkpoints are made for: `vllm` (compressed-tensors, the
-            default) or `llama.cpp` (one `.gguf` file). llama.cpp prices the file by its weight bytes,
+            default), `sglang` (compressed-tensors) or `llama.cpp` (one `.gguf` file). llama.cpp prices the
+            file by its weight bytes,
             not bits per weight: it needs `budget_bytes` and `engine_floor`, and refuses `budget_bpw` and a
             final rule that runs a suite, since no suite has a llama.cpp engine.
         budget_bytes: The most bytes a candidate `.gguf` may cost (the llama.cpp search's budget). Its basis
@@ -499,7 +504,8 @@ class JudgeSettings(Strict):
     job_reserve_bytes: int = Field(default=2_000_000_000, gt=0)
     max_copy_bytes: int | None = Field(default=None, gt=0)
     max_files: int = Field(default=4096, gt=0)
-    engine: Literal["vllm", "llama.cpp"] = "vllm"
+    sglang_server_cmd: list[str] | None = Field(default=None, min_length=1, exclude_if=lambda v: v is None)
+    engine: Literal["vllm", "llama.cpp", "sglang"] = "vllm"
     budget_bpw: float | None = Field(default=None, gt=0)
     head_lease: bool = False
     budget_bytes: int | None = Field(default=None, gt=0)
@@ -694,9 +700,27 @@ class JudgeSettings(Strict):
                 )
         return data
 
+    @model_validator(mode="before")
+    @classmethod
+    def _sglang_commands(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("engine") != "sglang":
+            return data
+        return {
+            "check_cmd": ["{python}", "{tools}/sglang_check.py", "{ckpt}", "{out}", "--tp", "{cards}"],
+            "kl_moe_args": [],
+            **data,
+        }
+
     @model_validator(mode="after")
     def _engine_budget(self) -> JudgeSettings:
         """One budget per engine, both stated: bits per weight on vLLM, bytes and a floor on llama.cpp."""
+        if self.sglang_server_cmd and self.engine != "sglang":
+            raise ValueError("judge.sglang_server_cmd requires judge.engine: sglang")
+        if self.engine == "sglang":
+            if self.kl_layout.serve_args:
+                raise ValueError("SGLang uses kl_layout.tp; supply other server options in sglang_server_cmd")
+            if self.suite or any(rule.runs_suite for rule in self.final_rules):
+                raise ValueError("SGLang judge suites are not supported")
         if self.engine == "llama.cpp":
             if self.budget_bpw is not None:
                 raise ValueError(
@@ -994,7 +1018,11 @@ class JudgeConfig(JudgeSettings):
     #: the KL reference's prompts and passed to every build job, whose calibration filter matches against it
     #: (`QDA_CONTAMINATION_INDEX`, required). The agent never reads it for a prompt: it holds sha256 digests.
     contamination_index: Path | None = None
-    commands: list[str] = Field(default_factory=lambda: list(NAMES))
+    commands: list[str] = Field(
+        default_factory=lambda data: [
+            name for name in NAMES if name != "gencheck" or data["engine"] != "sglang"
+        ]
+    )
     subcommands: dict[str, list[str]] = Field(default_factory=dict)
     handlers: dict[str, str] = Field(default_factory=dict)
 
@@ -1022,6 +1050,8 @@ class JudgeConfig(JudgeSettings):
         if self.serve_python is not None:
             rest = env.get("PATH", os.environ.get("PATH", ""))
             env["PATH"] = os.pathsep.join(p for p in (str(self.serve_python.parent), rest) if p)
+        if self.engine == "sglang" and self.sglang_server_cmd:
+            env["QDA_JUDGE_SGLANG_COMMAND"] = json.dumps(self.sglang_server_cmd)
         if evaluator_parent is not None:
             env["PYTHONPATH"] = os.pathsep.join(
                 p for p in (str(evaluator_parent), env.get("PYTHONPATH")) if p
@@ -1089,6 +1119,8 @@ class JudgeConfig(JudgeSettings):
                 "judge.kl_cmd needs the KL reference ({ref} or {config}): set judge.kl_ref "
                 "(the original model's, from `qda-kl ref`)"
             )
+        if "gencheck" in self.commands and self.engine == "sglang":
+            raise ValueError("the gencheck command does not yet support SGLang")
         if "gencheck" in self.commands and self.anchor is None and not self.model:
             raise ValueError(
                 "the gencheck command needs the original model: set judge.anchor (or the run's model)"

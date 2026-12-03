@@ -384,7 +384,12 @@ def admission_problem(host: JudgeHost, d: Path, *, budget: bool = True) -> str |
     )
     if why or (why := serve_problem(d)):
         return why
-    if budget and cfg.engine == "vllm" and host.bpw_denominator is not None and cfg.budget_bpw is not None:
+    if (
+        budget
+        and cfg.engine != "llama.cpp"
+        and host.bpw_denominator is not None
+        and cfg.budget_bpw is not None
+    ):
         return bpw_problem(d, host.bpw_denominator, cfg.budget_bpw, lease=host.head_lease)
     return None
 

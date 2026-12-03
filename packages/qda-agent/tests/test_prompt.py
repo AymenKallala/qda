@@ -399,3 +399,9 @@ def test_the_instruction_tells_a_session_picked_up_mid_run_to_recover_first():
     assert "first read notes/ and run `kl list`" in prompt.goal("w4a16", deadline)
     without = prompt.goal("w4a16", deadline, ("qda", "qsched"))
     assert "first read notes/" in without and "`kl list`" not in without
+
+
+def test_sglang_submission_names_its_serving_engine():
+    text = _statement(engine="sglang", commands=("kl", "handin"))
+    assert "must load and run a short inference in SGLang" in text
+    assert "`gencheck DIR" not in text

@@ -62,6 +62,33 @@ The deadline is the budget divided by the cards:
 
 ```
 
+## Scoring with SGLang
+
+Set `judge.engine: sglang` to use SGLang for KL readings and submission serve checks. The judge starts a
+server from the frozen checkpoint for each job. It schedules the KL job on `judge.kl_layout.tp` GPUs,
+uses the standard `qda-kl score` command and checks its result against the private reference. The BF16
+reference can be an existing QDA reference. When building one with `qda-kl ref sglang`, supply the
+original prompt JSONL with `--prompts` so the judge can index it for calibration filtering.
+
+```yaml
+judge:
+  engine: sglang
+  serve_python: /opt/serve/bin/python
+  kl_layout: {tp: 1}
+  kl_ref: refs/search
+  kl_holdout_ref: data/holdout.jsonl
+```
+
+Install SGLang and qda-kl in the serving environment. The default launcher is that interpreter running
+`-m sglang.launch_server`. To supply other server options or another compatible foreground launcher,
+set `judge.sglang_server_cmd` to its argument vector. The judge supplies `--model-path`,
+`--served-model-name`, `--host`, `--port` and `--tp-size`. The launcher must serve that checkpoint
+for its full lifetime and release its resources when terminated. Supply SGLang kernel and dtype options
+through the launcher. The `serve` section of a QDA build describes its vLLM runtime.
+
+This backend uses the HTTP scorer described in [verification](verify.md#a-running-sglang-endpoint).
+Use short traces for the first loop. Long-generation checks and benchmark suites currently use other engines.
+
 ## Judge keys
 
 The judge scores and checks every checkpoint the agent hands in. Keep the run directory's path short: a Unix socket

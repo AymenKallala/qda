@@ -18,6 +18,29 @@ overrides one key; the value is YAML. Write a `--set` path relative to the direc
 two lines above write `./runs/q8b-w4a16`), a path in the config file relative to the file's directory. `run` exits 0 at the deadline ([other statuses](troubleshooting.md#exit-status));
 during the close, Ctrl-C waits for pending readings and three Ctrl-C abandon them.
 
+## Source model
+
+The top-level `model` accepts a local Hugging Face model directory, a Hub model ID, or a GCS prefix
+containing a Hugging Face checkpoint. For example, use the same GCS source as the judge's anchor:
+
+```yaml
+model: &original gs://my-models/qwen/checkpoint-42
+judge:
+  anchor: *original
+```
+
+The search host needs `gcloud` and permission to list and read the source objects. When it loads the YAML,
+QDA stages the model under `$QDA_CACHE/gcs-models` (by default `~/.cache/qda/gcs-models`) and makes that
+directory readable by the build jobs. Set `QDA_CACHE` to a volume with room for the source weights.
+Each snapshot pins the generation of every object. An unchanged prefix reuses the local files. A changed
+generation gets a separate directory. The snapshot's `source.json` records the URI and object generations.
+The resolved search YAML uses the staged path.
+
+`qda-agent prepare --model gs://my-models/qwen/checkpoint-42 --out work/qwen` uses the same cache.
+With `--dry-run`, prepare lists the objects and prints the plan without downloading the model.
+Point `model` at the directory containing `config.json` and the weights. For an archived hand-in this is
+the `checkpoint/` prefix beside its `COMPLETE.json`.
+
 ## A config by hand
 
 Copy the commented default `packages/qda-agent/configs/search.yaml` and fill in your paths:
@@ -95,6 +118,33 @@ entry.
 for `model` and `judge.anchor`. Build `judge.kl_ref` with `qda-kl ref --tp 8`. Set `judge.max_copy_bytes` to the
 largest candidate and `judge.max_run_bytes` to at least twice that. Each build then uses all eight cards, one at a
 time.
+
+## Archive accepted hand-ins to Google Cloud Storage
+
+Set a bucket or prefix in the search YAML before launch.
+
+```yaml
+judge:
+  gcs_archive: gs://my-checkpoints/qda/experiment-01
+```
+
+The judge host needs the Google Cloud CLI on its PATH and a Google Cloud identity with access to list,
+read and write objects at that destination. With this setting, each eligible hand-in that passes the
+configured checks queues a background upload of its frozen files. Repeated hand-ins of the same digest
+share one upload. Search shutdown waits for queued uploads. A failed transfer is logged in
+`run_dir/judge/archives/<digest>.json`; handing in the same checkpoint again retries it.
+
+A complete archive has `<prefix>/<digest>/COMPLETE.json` and the checkpoint files under the sibling
+`checkpoint/` prefix. Use the marker to identify finished uploads after an interruption. To restore one:
+
+```sh
+gcloud storage cat "gs://my-checkpoints/qda/experiment-01/$digest/COMPLETE.json"
+gcloud storage rsync --recursive "gs://my-checkpoints/qda/experiment-01/$digest/checkpoint" ./restored
+```
+
+Uploads read the existing frozen files directly. QDA still needs local space for builds and hand-ins.
+For a disk-constrained worker, size its scratch volume and configure `judge.min_free_bytes` and
+`judge.max_run_bytes` for the worker's eviction threshold and disk budget.
 
 ## Sign-in
 

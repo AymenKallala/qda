@@ -42,6 +42,7 @@ from typing import Any
 import yaml
 
 from qda_agent import configfile
+from qda_agent.gcs import stage_model
 
 __all__ = [
     "Candidate0",
@@ -101,7 +102,7 @@ class Inputs:
             ConfigError: The file cannot be read, a key the build reads is a placeholder, or `model` or
                 `format` is missing.
         """
-        raw = configfile.read(path, overrides, need=NEEDS)
+        raw = stage_model(configfile.read(path, overrides, need=NEEDS))
         for key in ("model", "format"):
             if not isinstance(raw.get(key), str) or not raw[key]:
                 raise configfile.ConfigError(f"{path}: {key}: candidate 0 needs it")

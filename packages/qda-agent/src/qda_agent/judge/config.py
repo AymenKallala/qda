@@ -21,6 +21,7 @@ from qda_quant.gguf.llama_cpp import PINNED, commit_of
 from qda_quant.output.vllm_env import DEFAULT_TP, cache_env, disabled_kernels
 from qda_quant.target import GGUF_MENU
 
+from qda_agent import gcs
 from qda_agent.commands import NAMES
 from qda_agent.settings import Plugin, Strict, pick
 
@@ -490,6 +491,8 @@ class JudgeSettings(Strict):
     candidate0_smoke: bool = True
     reading_smoke: bool = True
     custody_dir: Path | None = None
+    #: Optional gs://bucket[/prefix] for accepted frozen hand-ins.
+    gcs_archive: str | None = Field(default=None, exclude_if=lambda value: value is None)
     max_run_bytes: int | None = Field(default=None, gt=0)
     min_free_bytes: int = Field(default=MIN_FREE_BYTES, ge=0)
     #: Separate cap for run_dir/workdir (jobs, records and durable export included). None: only the total
@@ -581,6 +584,11 @@ class JudgeSettings(Strict):
         if isinstance(data, dict) and data.get("engine") == "llama.cpp" and data.get("format_menu") is None:
             return {**data, "format_menu": list(GGUF_MENU)}
         return data
+
+    @field_validator("gcs_archive")
+    @classmethod
+    def _gcs_prefix(cls, value: str | None) -> str | None:
+        return gcs.prefix(value) if value is not None else None
 
     @field_validator("engine_floor")
     @classmethod

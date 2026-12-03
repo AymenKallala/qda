@@ -520,6 +520,72 @@ def test_handin_checks_a_frozen_copy_then_records(tmp_path):
     assert json.loads(ledger[-1])["valid"] is True
 
 
+def test_archive_only_uploads_accepted_frozen_handins(tmp_path, monkeypatch):
+    from qda_agent.isolation.levels.none import NoneIsolation
+    from qda_agent.judge import archive
+
+    # The startup check resolves a CLI. Intercept only the archive's transfer, leaving judge jobs intact.
+    gcloud = tmp_path / "gcloud"
+    gcloud.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    transfers = []
+    uploaded = []
+    markers = []
+
+    def transfer(argv, **kwargs):
+        transfers.append(argv)
+        if argv[2] == "rsync":
+            if fail_transfer:
+                raise subprocess.CalledProcessError(2, argv)
+            uploaded.append((Path(argv[-2]) / "model.safetensors").read_bytes())
+        else:
+            markers.append(json.loads(kwargs["input"]))
+
+    fail_transfer = True
+    monkeypatch.setattr(archive, "run", transfer)
+    r = Rig(tmp_path, gcs_archive="gs://bucket/")
+    r.host.sched.iso = NoneIsolation(
+        SimpleNamespace(run_dir=r.run, isolation=SimpleNamespace(tamper_check="off"))
+    )
+    src = ckpt(r.work / "a")
+    expected = (src / "model.safetensors").read_bytes()
+    assert r.call("kl", "a").exit == 0
+    r.settle()
+    assert not transfers
+    assert r.call("handin", "a").exit == 0
+    r.check_result = {"ok": False}
+    r.settle()
+    assert not transfers
+    r.check_result = {"ok": True}
+    assert r.call("handin", "a").exit == 0
+    r.settle()
+    digest = r.host.entries[-1].digest
+    future = r.host.archive.uploads[digest]
+    assert isinstance(future.exception(timeout=5), subprocess.CalledProcessError)
+    record = r.run / "judge" / "archives" / f"{digest}.json"
+    assert json.loads(record.read_text())["state"] == "failed"
+    assert not markers
+    fail_transfer = False
+    assert r.call("handin", "a").exit == 0
+    (src / "model.safetensors").write_bytes(b"changed after submission")
+    r.settle()
+    r.host.archive.uploads[digest].result(timeout=5)
+    (src / "model.safetensors").write_bytes(expected)
+    assert r.call("handin", "a").exit == 0
+    r.settle()
+    r.host.stop()
+    assert json.loads(record.read_text())["state"] == "complete"
+    assert uploaded == [expected]
+    assert markers == [{"tree_sha256": digest}]
+    assert transfers[-1][-1] == f"gs://bucket/{digest}/COMPLETE.json"
+
+
+@pytest.mark.parametrize("uri", ["https://example.com/weights", "gs://", "gs://b/../a", "gs://b/[abc]"])
+def test_gcs_archive_requires_literal_destination(uri):
+    with pytest.raises(ValueError, match="gcs_archive"):
+        JudgeSettings(gcs_archive=uri)
+
+
 def test_a_handin_hard_linked_to_a_frozen_copy_is_refused_at_level_none(tmp_path, monkeypatch):
     from qda_agent.sched.snapshot import remove_tree
 

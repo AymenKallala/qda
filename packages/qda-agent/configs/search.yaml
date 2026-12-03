@@ -2,7 +2,7 @@
 # `qda-agent run packages/qda-agent/configs/search.yaml`.
 # Replace every <...> with a path on your machine, or set it with `--set key.path=value`.
 # Relative paths are relative to this file. Each plugin is `{name: KEY, ...its settings}`.
-model: <path/to/original-bf16-model>        # e.g. a local copy of Qwen/Qwen3-8B
+model: <path/to/original-bf16-model>        # local HF directory, Hub ID, or gs://bucket/checkpoint
 format: w4a16                               # w4a16 | w4a8 | w3a16 | w4a4
 budget_gpu_hours: 4                         # over all cards: 1 card -> deadline 4 h after the start
 cards: [0]                                  # the GPUs the search holds for its whole budget

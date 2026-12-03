@@ -62,33 +62,6 @@ The deadline is the budget divided by the cards:
 
 ```
 
-## Archive accepted hand-ins to Google Cloud Storage
-
-Set a bucket or prefix in the search YAML before launch:
-
-```yaml
-judge:
-  gcs_archive: gs://my-checkpoints/qda/experiment-01
-```
-
-The judge host needs the Google Cloud CLI on its PATH and a Google Cloud identity with access to list,
-read and write objects at that destination. With this setting, each eligible hand-in that passes the
-configured checks queues a background upload of its frozen files. Repeated hand-ins of the same digest
-share one upload. Search shutdown waits for queued uploads. A failed transfer is logged in
-`run_dir/judge/archives/<digest>.json`; handing in the same checkpoint again retries it.
-
-A complete archive has `<prefix>/<digest>/COMPLETE.json` and the checkpoint files under the sibling
-`checkpoint/` prefix. Use the marker to identify finished uploads after an interruption. For example:
-
-```sh
-gcloud storage cat "gs://my-checkpoints/qda/experiment-01/$digest/COMPLETE.json"
-gcloud storage rsync --recursive "gs://my-checkpoints/qda/experiment-01/$digest/checkpoint" ./restored
-```
-
-Uploads read the existing frozen files directly. QDA still needs local space for builds and hand-ins.
-For a disk-constrained worker, size its scratch volume and configure `judge.min_free_bytes` and
-`judge.max_run_bytes` for the worker's eviction threshold and disk budget.
-
 ## Judge keys
 
 The judge scores and checks every checkpoint the agent hands in. Keep the run directory's path short: a Unix socket
@@ -122,6 +95,33 @@ entry.
 for `model` and `judge.anchor`. Build `judge.kl_ref` with `qda-kl ref --tp 8`. Set `judge.max_copy_bytes` to the
 largest candidate and `judge.max_run_bytes` to at least twice that. Each build then uses all eight cards, one at a
 time.
+
+## Archive accepted hand-ins to Google Cloud Storage
+
+Set a bucket or prefix in the search YAML before launch.
+
+```yaml
+judge:
+  gcs_archive: gs://my-checkpoints/qda/experiment-01
+```
+
+The judge host needs the Google Cloud CLI on its PATH and a Google Cloud identity with access to list,
+read and write objects at that destination. With this setting, each eligible hand-in that passes the
+configured checks queues a background upload of its frozen files. Repeated hand-ins of the same digest
+share one upload. Search shutdown waits for queued uploads. A failed transfer is logged in
+`run_dir/judge/archives/<digest>.json`; handing in the same checkpoint again retries it.
+
+A complete archive has `<prefix>/<digest>/COMPLETE.json` and the checkpoint files under the sibling
+`checkpoint/` prefix. Use the marker to identify finished uploads after an interruption. To restore one:
+
+```sh
+gcloud storage cat "gs://my-checkpoints/qda/experiment-01/$digest/COMPLETE.json"
+gcloud storage rsync --recursive "gs://my-checkpoints/qda/experiment-01/$digest/checkpoint" ./restored
+```
+
+Uploads read the existing frozen files directly. QDA still needs local space for builds and hand-ins.
+For a disk-constrained worker, size its scratch volume and configure `judge.min_free_bytes` and
+`judge.max_run_bytes` for the worker's eviction threshold and disk budget.
 
 ## Sign-in
 
